@@ -441,9 +441,19 @@ local function on_peak(a)
   end
 end
 
+-- a take is complete. a[2]: what the engine raised it by (a take from the
+-- microphone comes back with its loop as loud as the demo band's): its outline
+-- is raised with it, as the lanes tell an empty layer by its outline's
+-- level; the onsets' levels are only ever compared with one another
 local function on_done(a)
   local L = math.floor(a[1] or -1) + 1
-  if L >= 1 and L <= 4 and not (rec and rec.data[L] == open[L]) then open[L] = nil end
+  if L < 1 or L > 4 then return end
+  local d = open[L]
+  if d and not (rec and rec.data[L] == d) then
+    local g = a[2] or 1
+    if g ~= 1 then for i, v in pairs(d.peaks) do d.peaks[i] = v * g end end
+    open[L] = nil
+  end
 end
 
 local function clear_layer(L)

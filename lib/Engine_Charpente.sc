@@ -16,6 +16,28 @@
 // rhythm layer at these onsets for its rolls, stutters and half-time bars.
 // It also sends the outline of what it heard, 128 peaks per loop.
 //
+// THE EAR HEARS A QUIET ROOM. A phone's microphone, with no gain control
+// of its own, comes in far under the demo band. The room's floor is the
+// input's level at its lowest (the master follows it: it falls at once and
+// rises slowly); what the detector hears of the microphone is lifted until
+// that floor is at -48 dBFS, by 30 dB at most, and an onset counts only if
+// it stands out of the floor, by 4 to 11 dB with the sensitivity: lifted,
+// the room's own noise would be heard as hits. The levels sent stay the
+// input's own, and the demo band's parts are heard as before.
+//
+// A TAKE FROM THE MICROPHONE IS RAISED: its loop to where the demo band's
+// takes of that layer peak (0 dBFS, the melody -9), by 40 dB at most, never
+// down, and only if something in it stood out of the room (an empty take
+// would be the room's hiss at the band's level). The layer is already
+// looping when the take ends, so the take is not scaled where it plays: from
+// the moment the layer is set, its strip raises the take by what its loudest
+// so far asks for; once the take is complete, its loop's peak is measured
+// on the server, the whole take is scaled into a spare buffer, which takes
+// its place, and the strip, in the same block, raises it by what is left
+// (nothing, unless the end of the take was its loudest: that rest then fades
+// out over a second).
+// The switch is not heard. The demo band's takes are not touched.
+//
 // THE FILLS. `slice` plays a piece of a layer's buffer (forwards, or
 // backwards with a swelling envelope for the reverse swell), `riser` a
 // noise sweep, `impact` the low boom and crash on a drop.
@@ -38,14 +60,27 @@
 //   to the script (OSC, port 10111):
 //   /charpente/onset l t peak low mid high   (t: seconds since rec start)
 //   /charpente/peak l i peak                 (i from 1, one per 1/rate s)
-//   /charpente/done l
+//   /charpente/done l g                      (g: what a take from the
+//                                            microphone was raised by, 1 if
+//                                            not; sent once it is raised)
 //   /charpente/lv l1 l2 l3 l4 input out
 //   /charpente/loaded buf
 
 Engine_Charpente : CroneEngine {
 	classvar <nBufs = 8, <maxSecs = 27;
+	// the peak a take from the microphone is raised to, per layer: where the
+	// demo band's takes of it peak (rhythm, bass and chords about 1.33,
+	// kept under full scale here; the melody 0.35); and by how much at most
+	classvar <takeLevels = #[1.0, 1.0, 1.0, 0.35], <maxLift = 100;
 	var bufs, sr, bus, fxBus, lvBus, demoBus, grpD, grpR, grpS, grpF, strips, master, recs, lua, osc,
-		lBuf, lOff, hear, micGain = 1, thresh = 0.3;
+		lBuf, lOff, hear, micGain = 1, thresh = 0.3,
+		// the spare buffer and the room's floor; recBuf: the buffer each
+		// layer records into. Per buffer: lift, what the strips raise it by
+		// while it holds a take from the microphone not yet scaled (nil: not
+		// decided yet); pend, such a take; sofar, its loudest so far; span,
+		// the frames its loop plays; frames, how many it was recorded over;
+		// gens, counts what was written into it
+		spare, quietBus, recBuf, lift, pend, sofar, heard, span, frames, gens, baking = false;
 
 	*new { arg context, doneCallback;
 		^super.new(context, doneCallback);
@@ -87,6 +122,12 @@ Engine_Charpente : CroneEngine {
 				var cut = ex.(fb[1], \t_c.tr(0), \c1.kr(19000), \cd.kr(0.02));
 				var hp = ex.(fb[2], \t_h.tr(0), \h1.kr(20), \hd.kr(0.02));
 				var snd = lin.(fb[3], \t_s.tr(0), \s1.kr(0.12), \sd.kr(0.02));
+				// a take from the microphone not yet scaled in its buffer is
+				// raised here: from k0 to k1 in kd seconds, both given by the
+				// command (not from where it is), so that the buffer and the
+				// raise change in the same block
+				var k0 = \k0.kr(1);
+				var k = k0 + ((\k1.kr(1) - k0) * Sweep.kr(\t_k.tr(0), 1 / \kd.kr(0.001).max(0.001)).min(1));
 				var sig, side, out;
 				LocalOut.kr([g, cut, hp, snd, rate]);
 				cut = cut.clip(30, 19500);
@@ -94,7 +135,7 @@ Engine_Charpente : CroneEngine {
 				sig = (BufRd.ar(1, buf, phA, 0, 4) * xf) + (BufRd.ar(1, buf, phB, 0, 4) * (1 - xf));
 				sig = RLPF.ar(LPF.ar(sig, cut), cut, 0.75);
 				sig = HPF.ar(sig, hp);
-				sig = sig * g * \level.kr(0).lag(0.08);
+				sig = sig * g * k * \level.kr(0).lag(0.08);
 				// width: a delayed copy on the side only (the mono sum stays clean)
 				side = HPF.ar(DelayC.ar(sig, 0.03, 0.0137), 250) * \wide.kr(0).lag(0.1);
 				out = Pan2.ar(sig, \pan.kr(0).lag(0.1)) + [side, side.neg];
@@ -105,14 +146,23 @@ Engine_Charpente : CroneEngine {
 
 			// ------------------------------------------------------ the tape
 			SynthDef(\charpente_rec, {
-				var mic = SoundIn.ar(0) * \micgain.ir(1) * \mic.ir(0);
-				var in = mic + In.ar(\demo.ir(0));
-				var secs = \secs.ir(16), lid = \layer.ir(0);
+				var useMic = \mic.ir(0);
+				var mic = SoundIn.ar(0) * \micgain.ir(1) * useMic;
+				var demo = In.ar(\demo.ir(0));
+				var in = mic + demo;
+				var secs = \secs.ir(16), lid = \layer.ir(0), th = \thresh.ir(0.3);
 				var t = Sweep.kr(0, 1);
-				var chain = FFT(LocalBuf(512), in, 0.5, 1);
-				var on = Trig1.kr(Onsets.kr(chain, \thresh.ir(0.3), \rcomplex, 0.6, 0.08, 6, 11), 0.035);
 				// (Amplitude.kr on an audio input runs its times 64 times too fast)
 				var tot = A2K.kr(Amplitude.ar(in, 0.001, 0.03));
+				// the ear (see the header): the microphone lifted over the room's
+				// floor, and an onset kept only if it stands out of it (always,
+				// for the demo band: its parts reach the detector as they are)
+				var quiet = In.kr(\quiet.ir(0)).max(1e-6);
+				var lift = (0.004 / quiet).clip(1, 31.6).lag(0.5);
+				var chain = FFT(LocalBuf(512), (mic * lift) + demo, 0.5, 1);
+				var on = Trig1.kr(Onsets.kr(chain, th, \rcomplex, 0.6, 0.08, 6, 11), 0.035);
+				var atk = Peak.kr(tot, on);
+				var stands = (atk > (Latch.kr(quiet, on) * (th * 6).clip(1.6, 3.6))).max(1 - useMic);
 				var low = A2K.kr(Amplitude.ar(LPF.ar(LPF.ar(in, 160), 160), 0.001, 0.03));
 				var mid = A2K.kr(Amplitude.ar(BPF.ar(in, 1800, 1.2), 0.001, 0.03));
 				var high = A2K.kr(Amplitude.ar(HPF.ar(HPF.ar(in, 6000), 6000), 0.001, 0.03));
@@ -120,11 +170,26 @@ Engine_Charpente : CroneEngine {
 				var tick = Impulse.kr(\prate.ir(8));
 				var pk = Peak.kr(in.abs, Delay1.kr(tick));
 				RecordBuf.ar(in, \buf.ir(0), 0, 1, 0, 1, 0);
-				SendReply.kr(d, '/charpente/onset', [lid, Latch.kr(t, on),
-					Peak.kr(tot, on), Peak.kr(low, on), Peak.kr(mid, on), Peak.kr(high, on)]);
+				SendReply.kr(d * stands, '/charpente/onset', [lid, Latch.kr(t, on),
+					atk, Peak.kr(low, on), Peak.kr(mid, on), Peak.kr(high, on)]);
 				SendReply.kr(tick, '/charpente/peak', [lid, PulseCount.kr(tick), pk]);
 				SendReply.kr(TDelay.kr(Impulse.kr(0), secs), '/charpente/done', [lid]);
 				Line.kr(0, 0, secs + 0.05, doneAction: 2);
+			}),
+
+			// the loudest sample of n frames from `from` (a multiple of 64): 64
+			// frames read each sample, the loop of a take of 16 s in a quarter
+			// of a second
+			SynthDef(\charpente_peak, {
+				var b = \buf.ir(0), steps = (\n.ir(64) / 64).ceil.max(1);
+				var dur = (steps + 1) / SampleRate.ir;
+				// (from -1: the first frames are read whether the line starts on
+				// its first value or its second)
+				var k = (Line.ar(-1, steps, dur).floor.clip(0, steps - 1) * 64) + \from.ir(0);
+				var m = Array.fill(64, { arg j; BufRd.ar(1, b, k + j, 0, 1).abs }).reduce(\max);
+				var done = TDelay.kr(Impulse.kr(0), dur + 0.005);
+				SendReply.kr(done, '/charpente/takepeak', [\id.ir(0), A2K.kr(Peak.ar(m))]);
+				FreeSelf.kr(TDelay.kr(done, 0.01));
 			}),
 
 			// ----------------------------------------------------- the fills
@@ -273,6 +338,9 @@ Engine_Charpente : CroneEngine {
 				lv = In.kr(\lv.ir(0), 4);
 				SendReply.kr(Impulse.kr(15), '/charpente/lv', lv ++ [A2K.kr(Amplitude.ar(inp, 0.003, 0.12)),
 					A2K.kr(Amplitude.ar((sig[0] + sig[1]) * 0.5, 0.003, 0.12))]);
+				// the room's floor, for the tape's ear: the input's level at its
+				// lowest, followed here all along so that a take starts with it
+				Out.kr(\quiet.ir(0), LagUD.kr(A2K.kr(Amplitude.ar(inp, 0.001, 0.03)), 6, 0.15));
 				Out.ar(\out.ir(0), sig);
 			})
 		]
@@ -280,19 +348,31 @@ Engine_Charpente : CroneEngine {
 
 	alloc {
 		var s = context.server;
-		var paths = ['/charpente/onset', '/charpente/peak', '/charpente/done', '/charpente/lv'];
+		var paths = ['/charpente/lv'];
 		Engine_Charpente.defs.do(_.add);
 		sr = s.sampleRate ? 48000;
 		bufs = Array.fill(nBufs, { Buffer.alloc(s, (maxSecs * sr).asInteger, 1) });
+		// where a take from the microphone is scaled before it takes its
+		// buffer's place (the buffer it leaves is the next spare)
+		spare = Buffer.alloc(s, (maxSecs * sr).asInteger, 1);
 		s.sync;
 		bus = Bus.audio(s, 2);
 		fxBus = Bus.audio(s, 2);
 		lvBus = Bus.control(s, 4);
+		quietBus = Bus.control(s, 1);
 		demoBus = Array.fill(4, { Bus.audio(s, 1) });
 		lBuf = [0, 1, 2, 3];
 		lOff = [0, 0, 0, 0];
 		hear = [1, 1, 1, 1];
 		recs = [nil, nil, nil, nil];
+		recBuf = [0, 0, 0, 0];
+		lift = Array.fill(nBufs, 1);
+		pend = Array.fill(nBufs, false);
+		sofar = Array.fill(nBufs, 0);
+		heard = Array.fill(nBufs, 0);
+		span = Array.newClear(nBufs);
+		frames = Array.fill(nBufs, 0);
+		gens = Array.fill(nBufs, 0);
 		grpD = Group.head(context.xg);
 		grpR = Group.after(grpD);
 		grpS = Group.after(grpR);
@@ -300,15 +380,56 @@ Engine_Charpente : CroneEngine {
 		strips = Array.fill(4, { arg i;
 			Synth.tail(grpS, \charpente_strip, [\buf, bufs[i], \out, bus, \fx, fxBus, \lv, lvBus.index + i, \level, 0])
 		});
-		master = Synth.tail(context.xg, \charpente_master, [\in, bus, \fxin, fxBus, \lv, lvBus.index, \out, context.out_b]);
+		master = Synth.tail(context.xg, \charpente_master, [\in, bus, \fxin, fxBus, \lv, lvBus.index,
+			\quiet, quietBus.index, \out, context.out_b]);
 		lua = NetAddr("127.0.0.1", 10111);
-		osc = paths.collect({ arg p; OSCFunc({ arg msg; lua.sendMsg(p, *msg[3..]) }, p) });
+		osc = paths.collect({ arg p; OSCFunc({ arg msg; lua.sendMsg(p, *msg[3..]) }, p) }) ++ [
+			// a take's onsets, to the script, and counted here: a take in which
+			// nothing stood out of the room is not raised (it would only be the
+			// room's hiss brought up to the band's level)
+			OSCFunc({ arg msg;
+				var l = msg[3].asInteger.clip(0, 3);
+				if (recs[l].notNil and: { recs[l].nodeID == msg[1] }) {
+					heard[recBuf[l]] = heard[recBuf[l]] + 1;
+				};
+				lua.sendMsg('/charpente/onset', *msg[3..]);
+			}, '/charpente/onset'),
+			// a take's peaks, to the script, and kept here: its loudest so far
+			OSCFunc({ arg msg;
+				var l = msg[3].asInteger.clip(0, 3);
+				if (recs[l].notNil and: { recs[l].nodeID == msg[1] }) {
+					sofar[recBuf[l]] = sofar[recBuf[l]].max(msg[5]);
+				};
+				lua.sendMsg('/charpente/peak', *msg[3..]);
+			}, '/charpente/peak'),
+			// a take is complete: one from the microphone is raised first
+			OSCFunc({ arg msg;
+				var l = msg[3].asInteger.clip(0, 3);
+				var b = recBuf[l], mine;
+				mine = recs[l].notNil and: { recs[l].nodeID == msg[1] };
+				if (mine) { recs[l] = nil };
+				if (mine and: { pend[b] }) {
+					Routine.run({ this.raise(l, b) }, clock: SystemClock);
+				} {
+					lua.sendMsg('/charpente/done', l, 1);
+				};
+			}, '/charpente/done')
+		];
 
 		this.addCommand("strip", "iiff", { arg msg;
 			var l = msg[1].asInteger.clip(0, 3), b = msg[2].asInteger.clip(0, nBufs - 1);
+			var len = msg[4].clip(0.05, maxSecs), k;
 			lBuf[l] = b;
 			lOff[l] = msg[3].clip(0, maxSecs);
-			strips[l].set(\buf, bufs[b], \off, lOff[l], \len, msg[4].clip(0.05, maxSecs));
+			// a take from the microphone not yet scaled: raised here by what its
+			// loudest so far asks for (decided once), and its loop's frames
+			// kept for its peak
+			if (pend[b]) {
+				if (lift[b].isNil and: { heard[b] > 0 }) { lift[b] = this.gainFor(sofar[b], l) };
+				span[b] = [(lOff[l] * sr / 64).floor.asInteger * 64, ((lOff[l] + len) * sr / 64).ceil.asInteger * 64];
+			};
+			k = lift[b] ? 1;
+			strips[l].set(\buf, bufs[b], \off, lOff[l], \len, len, \t_k, 1, \k0, k, \k1, k);
 		});
 		this.addCommand("gain", "if", { arg msg; strips[msg[1].asInteger.clip(0, 3)].set(\level, msg[2].clip(0, 4)) });
 		this.addCommand("pan", "iff", { arg msg;
@@ -329,7 +450,7 @@ Engine_Charpente : CroneEngine {
 		this.addCommand("slice", "ifffffffi", { arg msg;
 			var l = msg[1].asInteger.clip(0, 3);
 			Synth.tail(grpF, \charpente_slice, [\buf, bufs[lBuf[l]], \pos, lOff[l] + msg[2].max(0), \dur, msg[3].clip(0.005, 4),
-				\rate, msg[4].clip(-4, 4), \gain, msg[5].clip(0, 4), \pan, msg[6].clip(-1, 1), \cut, msg[7].clip(100, 20000),
+				\rate, msg[4].clip(-4, 4), \gain, msg[5].clip(0, 4) * (lift[lBuf[l]] ? 1), \pan, msg[6].clip(-1, 1), \cut, msg[7].clip(100, 20000),
 				\send, msg[8].clip(0, 1), \swell, msg[9].asInteger.clip(0, 1), \out, bus, \fx, fxBus]);
 		});
 		this.addCommand("riser", "ff", { arg msg;
@@ -364,12 +485,31 @@ Engine_Charpente : CroneEngine {
 		this.addCommand("rec", "iiiff", { arg msg;
 			var l = msg[1].asInteger.clip(0, 3), b = msg[2].asInteger.clip(0, nBufs - 1);
 			var src = msg[3].asInteger, secs = msg[4].clip(0.1, maxSecs);
+			// what the buffer held is forgotten; a take from the microphone
+			// waits for its raise
+			gens[b] = gens[b] + 1;
+			pend[b] = (src == 0);
+			lift[b] = (src == 0).if(nil, 1);
+			sofar[b] = 0;
+			heard[b] = 0;
+			span[b] = nil;
+			frames[b] = ((secs * sr).min(bufs[b].numFrames) / 64).floor.asInteger * 64;
+			recBuf[l] = b;
 			recs[l] = Synth.tail(grpR, \charpente_rec, [\buf, bufs[b], \layer, l, \mic, (src == 0).if(1, 0),
-				\micgain, micGain, \demo, demoBus[l], \secs, secs, \prate, msg[5].clip(0.5, 64), \thresh, thresh]);
+				\micgain, micGain, \demo, demoBus[l], \secs, secs, \prate, msg[5].clip(0.5, 64), \thresh, thresh,
+				\quiet, quietBus.index]);
 		});
 		this.addCommand("stoprec", "i", { arg msg;
 			var l = msg[1].asInteger.clip(0, 3);
-			if (recs[l].notNil) { recs[l].free; recs[l] = nil };
+			var b = recBuf[l];
+			if (recs[l].notNil) {
+				recs[l].free;
+				recs[l] = nil;
+				// a cancelled take is not raised
+				gens[b] = gens[b] + 1;
+				pend[b] = false;
+				lift[b] = 1;
+			};
 		});
 		this.addCommand("mic", "i", { arg msg; master.set(\mic, msg[1].clip(0, 1)) });
 		this.addCommand("micgain", "f", { arg msg; micGain = msg[1].clip(0, 16); master.set(\micgain, micGain) });
@@ -377,11 +517,25 @@ Engine_Charpente : CroneEngine {
 		this.addCommand("thresh", "f", { arg msg; thresh = msg[1].clip(0.01, 2) });
 
 		this.addCommand("keep", "isf", { arg msg;
-			var b = msg[1].asInteger.clip(0, nBufs - 1);
-			bufs[b].write(msg[2].asString, "wav", "int16", (msg[3].clip(0.1, maxSecs) * sr).asInteger);
+			var b = msg[1].asInteger.clip(0, nBufs - 1), path = msg[2].asString;
+			var n = (msg[3].clip(0.1, maxSecs) * sr).asInteger;
+			var write = { if (bufs.notNil) { bufs[b].write(path, "wav", "int16", n) } };
+			// a take from the microphone is kept once it is raised
+			if (pend[b]) {
+				Routine.run({
+					var t0 = Main.elapsedTime;
+					while { pend.notNil and: { pend[b] } and: { Main.elapsedTime - t0 < 3 } } { 0.05.wait };
+					write.value;
+				}, clock: SystemClock);
+			} {
+				write.value;
+			};
 		});
 		this.addCommand("recall", "is", { arg msg;
 			var b = msg[1].asInteger.clip(0, nBufs - 1), path = msg[2].asString;
+			gens[b] = gens[b] + 1;
+			pend[b] = false;
+			lift[b] = 1;
 			Routine.run({
 				bufs[b].fill(0, bufs[b].numFrames, 0);
 				bufs[b].read(path, 0, bufs[b].numFrames, 0);
@@ -398,13 +552,93 @@ Engine_Charpente : CroneEngine {
 		this.addCommand("level", "f", { arg msg; master.set(\level, msg[1].clip(0, 2)) });
 	}
 
+	// what a take of layer l with this peak is raised by: to its layer's
+	// level, by maxLift at most, never down (nor by less than half a dB)
+	gainFor { arg peak, l;
+		var g = 1;
+		if (peak.notNil and: { peak > 1e-6 }) {
+			g = (takeLevels[l.clip(0, 3)] / peak).clip(1, maxLift);
+			if (g < 1.06) { g = 1 };
+		};
+		^g
+	}
+
+	// the loudest sample of n frames of buf from `from`, measured on the
+	// server (nil if it did not answer). Called from a Routine.
+	peakOf { arg buf, from, n;
+		var id = UniqueID.next, peak, t0 = Main.elapsedTime, f;
+		if (n < 64) { ^0 };
+		f = OSCFunc({ arg msg; if (msg[3].asInteger == id) { peak = msg[4] } }, '/charpente/takepeak');
+		Synth.tail(grpR, \charpente_peak, [\buf, buf, \from, from, \n, n, \id, id]);
+		while { peak.isNil and: { Main.elapsedTime - t0 < 3 } } { 0.01.wait };
+		f.free;
+		^peak
+	}
+
+	// a take from the microphone, complete, raised (see the header): its
+	// loop's peak gives the gain, the whole take (its frames before and after
+	// the loop too) is scaled by it into the spare buffer, which then takes
+	// the take's place; the strips that play it get it in the same message
+	// as the raise that keeps them where they were. Called from a Routine.
+	raise { arg l, b;
+		var gen = gens[b], n = frames[b], t0 = Main.elapsedTime;
+		var a = 0, z = n, p, q0, q1, g, r, old;
+		while { baking and: { Main.elapsedTime - t0 < 5 } } { 0.02.wait };
+		baking = true;
+		// (the tape runs on 50 ms after its done)
+		0.06.wait;
+		if (bufs.isNil) { ^nil };
+		if (span[b].notNil) {
+			a = span[b][0].clip(0, n);
+			z = span[b][1].clip(a, n);
+		};
+		p = this.peakOf(bufs[b], a, z - a);
+		q0 = this.peakOf(bufs[b], 0, a);
+		q1 = this.peakOf(bufs[b], z, n - z);
+		if (bufs.isNil) { ^nil };
+		if (p.notNil and: { q0.notNil } and: { q1.notNil }) { g = (heard[b] > 0).if({ this.gainFor(p, l) }, 1) };
+		if (g.notNil and: { g > 1 } and: { gens[b] == gen }) {
+			spare.zero;
+			bufs[b].copyData(spare, 0, 0, n);
+			// (normalize brings the whole take's peak to a value: that peak
+			// times g, so that every sample is scaled by g)
+			spare.normalize(p.max(q0).max(q1) * g);
+			context.server.sync;
+		};
+		if (bufs.isNil) { ^nil };
+		if (gens[b] != gen) {
+			// (the buffer was written again meanwhile: nothing was raised)
+			g = 1;
+		} {
+			if (g.isNil) {
+				// (no answer from the server: the take stays raised by the
+				// strips, unscaled)
+				g = lift[b] ? 1;
+			} {
+				// what the strips raise it by from now: what they did over g,
+				// then nothing over a second, if that was not nothing already
+				r = (lift[b] ? 1) / g;
+				if ((r - 1).abs < 0.01) { r = 1 };
+				if (g > 1) { old = bufs[b]; bufs[b] = spare; spare = old };
+				4.do({ arg j;
+					if (lBuf[j] == b) { strips[j].set(\buf, bufs[b], \t_k, 1, \k0, r, \k1, 1, \kd, 1) };
+				});
+				lift[b] = 1;
+			};
+			pend[b] = false;
+		};
+		baking = false;
+		lua.sendMsg('/charpente/done', l, g);
+	}
+
 	free {
 		if (osc.notNil) { osc.do(_.free); osc = nil };
 		if (master.notNil) { master.free; master = nil };
 		[grpF, grpS, grpR, grpD].do({ arg g; if (g.notNil) { g.free } });
 		grpF = nil; grpS = nil; grpR = nil; grpD = nil;
-		[bus, fxBus, lvBus].do({ arg b; if (b.notNil) { b.free } });
+		[bus, fxBus, lvBus, quietBus].do({ arg b; if (b.notNil) { b.free } });
 		if (demoBus.notNil) { demoBus.do(_.free); demoBus = nil };
 		if (bufs.notNil) { bufs.do({ arg b; if (b.notNil) { b.free } }); bufs = nil };
+		if (spare.notNil) { spare.free; spare = nil };
 	}
 }

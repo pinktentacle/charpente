@@ -27,7 +27,12 @@ four layers of its own.
   then SYSTEM > RESTART once so its engine is loaded.
 
 In a browser, the page may ask to use the microphone: charpente records
-from the input (the demo band needs none).
+from the input (the demo band needs none). A quiet microphone (a phone's
+has no gain control of its own) is heard as a loud one: the onset
+detector hears the input lifted from the room's own floor, by 30 dB at
+most, and an onset counts only if it stands out of that floor; a take
+with something in it is then brought to the demo band's level (raised by
+40 dB at most, never lowered), an empty one left as it was.
 
 ## Play
 
@@ -132,7 +137,11 @@ In the browser build of norns, with the real engine, the demo band
 recorded and its piece played through (the classic curve, eleven
 sections): RMS about 0.05 in the intro, 0.06 to 0.07 in the verses,
 0.09 in the builds and the drops, 0.04 in the break; peaks under 0.7.
-The rhythm layer gave about 120 onsets for its eight bars. A piece kept
+The rhythm layer gave about 120 onsets for its eight bars (the same
+before and after the microphone's lift). From a synthetic microphone
+(taps at -45 dBFS in a -65 dBFS room) it gave 37 onsets (23 without the
+lift) and was raised 40 dB; at -55 dBFS 35; from the room alone none,
+and the take was left as it was. A piece kept
 and loaded back: four 16-bit wavs and its plan, the same onsets, the
 same piece. The engine at 2.6 % CPU on average, 7.3 % at its peak. Not
 tried here: your own takes through a microphone, a grid -- and whether

@@ -222,7 +222,10 @@ function V.layers(d, now)
       elseif L == 4 and d.all_empty then hints[#hints + 1] = { cy, "K2: the demo band", 6 } end
     end
     if sel and d.inlevel and not ly.rec then
-      local hh = math.floor(util.clamp(d.inlevel * 40, 0, 1) * 10 + 0.5)
+      -- the input's level, in dB from -66 to -24 dBFS: a phone's quiet
+      -- microphone still shows that it hears
+      local db = 20 * math.log(math.max(d.inlevel, 1e-6), 10)
+      local hh = math.floor(util.clamp((db + 66) / 42, 0, 1) * 10 + 0.5)
       if hh > 0 then box(WX - 3, cy + 5 - hh, 1, hh, 8) end
     end
   end
