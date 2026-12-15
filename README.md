@@ -68,7 +68,11 @@ only.
 **The grid**: sixteen columns, one per section of eight bars; press a
 key to set that section's energy (the bottom row is 1, the top 8),
 press the lit top again to remove the section. While the piece plays,
-its section's column lights up and beats.
+its section's column lights up and beats. A grid of 64 shows eight
+sections, those of the cursor: hold K1 and press its left half for 1 to 8,
+its right half for 9 to 16. On a grid of 256, rows 10 to 13 show which
+layers play in each section (rhythm, bass, chords, melody), and a key of the
+last row plays the piece from that section.
 
 **Recording.** Set the tempo first. The click plays during the count-in
 and, by default, while you record (*click: count-in only* to hear only

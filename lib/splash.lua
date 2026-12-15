@@ -115,19 +115,21 @@ function S.draw(t)
 end
 
 -- the grid: the columns rise, one per section, then the playhead runs
-function S.grid(g, t)
-  for x = 1, #CURVE do
+function S.grid(g, t, cols, rows)
+  local h = rows // 8
+  local n = math.min(#CURVE, cols)
+  local function column(x, top, l, under)
+    for k = 1, top * h do g:led(x, rows + 1 - k, (k > (top - 1) * h) and l or under) end
+  end
+  for x = 1, n do
     local a = t - BAY0 - (x - 1) * BAY_GAP
     if a > 0 then
-      local top = math.min(CURVE[x], math.floor(ease(a / 0.45) * CURVE[x] + 0.5))
-      for k = 1, top do g:led(x, 9 - k, (k == top) and 10 or 3) end
+      column(x, math.min(CURVE[x], math.floor(ease(a / 0.45) * CURVE[x] + 0.5)), 10, 3)
     end
   end
   if t > SWEEP0 then
     local x = math.floor((t - SWEEP0) / (S.DUR - SWEEP0 - 0.1) * #CURVE) + 1
-    if x >= 1 and x <= #CURVE then
-      for k = 1, CURVE[x] do g:led(x, 9 - k, 15) end
-    end
+    if x >= 1 and x <= n then column(x, CURVE[x], 15, 15) end
   end
 end
 

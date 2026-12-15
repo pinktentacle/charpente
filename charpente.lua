@@ -43,6 +43,11 @@ local function skip_splash()
 end
 
 local g = grid.connect()
+-- the grid's keys across and down: 8 x 8, 16 x 8 or 16 x 16
+local function grid_size()
+  local c, r = g.cols or 0, g.rows or 0
+  return c > 0 and math.min(c, 16) or 16, r > 0 and math.min(r, 16) or 8
+end
 
 local DATA = _path.data .. "charpente/"
 local LOOK = 0.12          -- events are planned this long ahead
@@ -772,13 +777,17 @@ function redraw()
 end
 
 -- ------------------------------------------------------------------------
--- the grid: a column per section, its height the energy
+-- the grid: a column per section, its height the energy. On 64 keys, eight
+-- sections, those of the cursor; K1 held, a key of the left half shows the
+-- first eight, one of the right half the last. On 256, under them, the four
+-- layers that play in each, and a row to play the piece from a section.
 
 local function grid_redraw()
   if not g then return end
   g:all(0)
+  local cols, rows = grid_size()
   if splashing() then
-    Splash.grid(g, util.time() - splash_t0)
+    Splash.grid(g, util.time() - splash_t0, cols, rows)
     g:refresh()
     return
   end
@@ -786,13 +795,30 @@ local function grid_redraw()
   local pc = (mode == "piece" and shown) and shown.col or nil
   local beat_on = false
   if pc then beat_on = ((now - shown.T) / (bar_s() / 4)) % 1 < 0.3 end
-  for x = 1, 16 do
+  local off = (cols < 16 and cursor > 8) and 8 or 0
+  for k = 1, cols do
+    local x = k + off
     local e = curve[x] or 0
-    for k = 1, e do
-      local l = (k == e) and 9 or 3
-      if x == pc then l = (k == e) and 15 or (beat_on and 9 or 6) end
-      if x == cursor and page == 2 and not pc and k == e then l = 13 end
-      g:led(x, 9 - k, l)
+    -- K1 held: which half is shown
+    if cols < 16 and k1 and (k > 4) == (off > 0) then
+      for y = 1, 8 do g:led(k, y, 2) end
+    end
+    for i = 1, e do
+      local l = (i == e) and 9 or 3
+      if x == pc then l = (i == e) and 15 or (beat_on and 9 or 6) end
+      if x == cursor and page == 2 and not pc and i == e then l = 13 end
+      g:led(k, 9 - i, l)
+    end
+    if rows > 8 then
+      local _, s = sec_of_col(x)
+      if s and s.show then
+        for L = 1, 4 do
+          local sum = 0
+          for b = 1, 8 do sum = sum + s.show[b][L] end
+          if sum > 0 then g:led(k, 9 + L, (x == pc) and (beat_on and 15 or 10) or math.floor(3 + sum / 8 * 5)) end
+        end
+      end
+      if e > 0 then g:led(k, 16, x == pc and 15 or 4) end
     end
   end
   g:refresh()
@@ -801,6 +827,21 @@ end
 local function grid_key(x, y, z)
   if z == 1 and skip_splash() then return end
   if z ~= 1 then return end
+  if grid_size() < 16 then
+    if k1 then
+      cursor = (cursor - 1) % 8 + (x > 4 and 9 or 1)
+      return
+    end
+    if cursor > 8 then x = x + 8 end
+  end
+  if y > 8 then
+    -- the last row: the piece from there
+    if y == 16 and (curve[x] or 0) > 0 and not rec then
+      if plan_dirty then make_plan() end
+      start_piece(sec_of_col(x) or 1)
+    end
+    return
+  end
   local e = 9 - y
   -- its top again: the column is off
   if curve[x] == e then curve[x] = 0 else curve[x] = e end
