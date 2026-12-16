@@ -166,7 +166,7 @@ end
 -- the layers
 
 local NAMES = { "rhythm", "bass", "chords", "melody" }
-local WX, WW = 40, 88
+local WX, WW = 46, 80
 
 -- each layer's member, small: the tie beam, the king post, the struts,
 -- the collar under the rafters
@@ -244,15 +244,26 @@ end
 -- ------------------------------------------------------------------------
 
 function V.message(s)
-  local w = math.min(124, screen.text_extents(s) + 12)
+  local a, b = s, nil
+  if screen.text_extents(s) > 112 then
+    -- two lines, parted at the space nearest the middle
+    local at
+    for i in s:gmatch("() ") do
+      if not at or math.abs(i - #s / 2) < math.abs(at - #s / 2) then at = i end
+    end
+    if at then a, b = s:sub(1, at - 1), s:sub(at + 1) end
+  end
+  local w = math.min(124, math.max(screen.text_extents(a), b and screen.text_extents(b) or 0) + 12)
+  local h = b and 24 or 15
   local x = math.floor(64 - w / 2)
   screen.level(0)
-  screen.rect(x, 23, w, 15)
+  screen.rect(x, 23, w, h)
   screen.fill()
   screen.level(8)
-  screen.rect(x + 0.5, 23.5, w - 1, 14)
+  screen.rect(x + 0.5, 23.5, w - 1, h - 1)
   screen.stroke()
-  text(64, 33, s, 15, "c")
+  text(64, 33, a, 15, "c")
+  if b then text(64, 42, b, 15, "c") end
 end
 
 function V.draw(d, now)
