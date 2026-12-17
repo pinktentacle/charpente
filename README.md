@@ -1,5 +1,7 @@
 # charpente
 
+![the opening: the frame raised beam by beam, then the title](screenshots/opening.png)
+
 Against the eight-bar loop that never becomes a song. Record four
 layers of eight bars (a rhythm, a bass, chords, a melody), draw the
 energy of the piece on the grid, one column per section, and press K3:
@@ -11,13 +13,6 @@ and a riser into each drop. On the screen the piece is a roof frame:
 the energy curve is the roofline, each section a bay whose members are
 the layers that play in it. No instrument at hand? The demo band plays
 four layers of its own.
-
-![the opening: the frame raised beam by beam, then the title](screenshots/opening.png)
-![the roof: a bay per section, as tall as its energy; under the ground, the layers bar by bar](screenshots/roof.png)
-![a build: the rhythm and the bass are out for the snare roll, the filter opens](screenshots/build.png)
-![the drop: every member of the bay is up](screenshots/drop.png)
-![the layers: four lanes, the loop's playhead](screenshots/layers.png)
-![recording the bass while the other layers loop](screenshots/recording.png)
 
 ## Install
 
@@ -55,6 +50,18 @@ left, its energy and the length of the piece at the top right; while
 it plays, the bay under the playhead lights up member by member with
 what sounds.
 
+This is the *roof* page: the name of the section is at the top left, and at the top right the energy (e2) and the length of the piece (2:58). The tall bays are the high sections. Under the ground line, four strips show which layers play.
+
+![the roof: a bay per section, as tall as its energy; under the ground, the layers bar by bar](screenshots/roof.png)
+
+In a build, the top right shows the bar (7 of 8). The bay under the playhead is lit, and only some of its members are up: the rhythm and the bass are out for the snare roll.
+
+![a build: the rhythm and the bass are out for the snare roll, the filter opens](screenshots/build.png)
+
+In the drop, every member of the bay is up.
+
+![the drop: every member of the bay is up](screenshots/drop.png)
+
 **The layers** — E2 a layer, K3 records it: four clicks of count-in,
 then eight bars. The other layers go on looping while you play, and K3
 again cancels: the layer stays as it was. K2 plays or stops the loop.
@@ -64,6 +71,14 @@ twice clears it, K1 + K3 has the demo band record all four layers (it
 asks again before it replaces anything you recorded). With *record
 from* set to the demo band, K3 records the demo's part for that layer
 only.
+
+On the *layers* page, each lane is a layer (rhythm, bass, chords, melody) drawn as its recorded sound over the eight bars, the chosen one in white. The bar line is the loop's playhead. At the top are the bar of the loop (3 of 8) and the tempo.
+
+![the layers: four lanes, the loop's playhead](screenshots/layers.png)
+
+While a layer records, its lane fills as the take goes by and the other layers keep looping.
+
+![recording the bass while the other layers loop](screenshots/recording.png)
 
 **The grid**: sixteen columns, one per section of eight bars; press a
 key to set that section's energy (the bottom row is 1, the top 8),
